@@ -10,6 +10,7 @@ from vagas.painel.acoes import acoes_rapidas
 from vagas.painel.comum import FUSO, carregar_base, carregar_vagas, quando
 from vagas.painel.horario import adicionada_ao_radar
 from vagas.painel.logica import ORDENACOES, SEM_MODALIDADE, Filtros
+from vagas.painel.seletor_dia import seletor_de_dia
 
 POR_BLOCO = 25
 MODALIDADES = ["remoto", "hibrido", "presencial", SEM_MODALIDADE]
@@ -51,41 +52,17 @@ def _filtros_atuais() -> Filtros:
     return Filtros(**valores, dias=st.session_state["f_dias"], dia=None)
 
 
-def _escolher_data() -> None:
-    if st.session_state.get("f_dia_cal"):
-        st.session_state["f_dia"] = st.session_state["f_dia_cal"]
-
-
-def _rotulo_dia(d: date, contagem: dict) -> str:
-    hoje = pd.Timestamp.now(tz=FUSO).date()
-    nome = "Hoje" if d == hoje else "Ontem" if (hoje - d).days == 1 else d.strftime("%d/%m")
-    return f"{nome} · {contagem.get(d, 0)}"
-
-
 def _seletor_de_data(df) -> None:
     """Linha de cima da barra: ver por dia (padrão) ou por período de publicação."""
-    m, resto = st.columns([2.2, 7.7], vertical_alignment="bottom")
+    m, resto = st.columns([3.6, 6.3], vertical_alignment="bottom")
     m.segmented_control("Ver vagas", list(MODOS), key="f_modo", format_func=MODOS.get, required=True,
                         help="Por dia: as vagas que o radar encontrou em um dia. "
                              "Por período: pela data de publicação da vaga.")
-    with resto:
-        if st.session_state["f_modo"] == "dia":
-            escopo = df[df["alvo"]] if st.session_state["f_perfil"] else df
-            recentes = logica.dias_com_vagas(escopo, limite=7)
-            contagem = dict(logica.dias_com_vagas(escopo, limite=1000))
-            opcoes = [d for d, _ in recentes]
-            if st.session_state["f_dia"] not in opcoes:
-                opcoes.append(st.session_state["f_dia"])
-            d1, d2 = st.columns([6, 1.4], vertical_alignment="bottom")
-            d1.pills("Encontradas no dia", opcoes, key="f_dia", required=True,
-                     format_func=lambda d: _rotulo_dia(d, contagem),
-                     help="Dias em que o radar encontrou vagas (no seu escopo), com a quantidade.")
-            with d2.popover("Outra data", icon=":material/calendar_month:", width="stretch"):
-                st.date_input("Escolha o dia", value=st.session_state["f_dia"], key="f_dia_cal",
-                              format="DD/MM/YYYY", on_change=_escolher_data,
-                              max_value=pd.Timestamp.now(tz=FUSO).date())
-        else:
-            st.selectbox("Publicadas", list(PERIODOS), key="f_dias", format_func=PERIODOS.get)
+    if st.session_state["f_modo"] != "dia":
+        resto.selectbox("Publicadas", list(PERIODOS), key="f_dias", format_func=PERIODOS.get)
+        return
+    escopo = df[df["alvo"]] if st.session_state["f_perfil"] else df
+    seletor_de_dia(escopo, "f_dia", "f_dia_cal")
 
 
 def _mostrar_mais() -> None:

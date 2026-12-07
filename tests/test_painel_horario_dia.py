@@ -92,9 +92,13 @@ def laravel(**m) -> AppTest:
     return rodar(_laravel, estado_laravel(**m))
 
 
+def seletor(at: AppTest):
+    return next(s for s in at.selectbox if s.label == "Encontradas no dia")
+
+
 def pilulas(at: AppTest) -> list[str]:
-    return [b.proto.options[i].content if hasattr(b.proto.options[i], "content") else str(b.proto.options[i])
-            for b in at.get("button_group") if b.proto.label == "Encontradas no dia" for i in range(len(b.proto.options))]
+    """Os dias oferecidos (com a contagem), como aparecem na lista de dias."""
+    return list(seletor(at).options)
 
 
 # =========================================================================== 1. agrupamento diário igual ao Laravel
@@ -108,7 +112,7 @@ def test_cada_dia_mostra_as_mesmas_vagas_nas_duas_trilhas(dia, esperado):
 def test_os_dias_oferecidos_e_a_contagem_sao_os_mesmos_nas_duas_trilhas():
     d, lv = dados(), laravel()
     assert pilulas(d) == pilulas(lv) and len(pilulas(d)) == 2
-    assert [p.split(" · ")[1] for p in pilulas(d)] == ["1", "2"]                       # 25/11 tem 1 vaga; 24/11 tem 2
+    assert [p.split(" · ")[1] for p in pilulas(d)] == ["1 vaga", "2 vagas"]           # 25/11 tem 1 vaga; 24/11 tem 2
     for at in (d, lv):
         assert "Vagas encontradas em 25/11/2026" in html(at)
 
@@ -176,3 +180,61 @@ def test_ordenacao_atual_dentro_do_dia_nao_mudou():
 def test_dia_vazio_na_trilha_de_dados_explica_o_que_fazer():
     corpo = html(dados(dv_dia=date(2026, 11, 20)))
     assert "Nenhuma vaga com esses filtros" in corpo and "Escolha outro dia" in corpo
+
+
+# =========================================================================== navegação por dia (muitos dias, sem cortar)
+from vagas.painel.seletor_dia import rotulo_dia, vizinhos  # noqa: E402
+
+
+def muitos_dias() -> pd.DataFrame:
+    """40 dias seguidos com vagas: a antiga fileira de botões não cabia; a lista tem todos."""
+    saida = []
+    for i in range(40):
+        v = linha(f"github:M{i}", f"Vaga {i:02d}", empresa="Acme", nota=80, tecnologias=("Python",))
+        v["primeira_coleta"] = (pd.Timestamp("2026-11-25T15:00:00+00:00") - pd.Timedelta(days=i)).isoformat()
+        v["cita_laravel"] = True
+        saida.append(v)
+    return cd.preparar_vagas_dados(saida)
+
+
+def test_rotulos_dos_dias():
+    hoje = date(2026, 12, 7)
+    c = {date(2026, 12, 7): 9, date(2026, 12, 6): 1, date(2026, 12, 5): 23, date(2025, 12, 31): 2}
+    assert rotulo_dia(date(2026, 12, 7), c, hoje) == "Hoje · 9 vagas"
+    assert rotulo_dia(date(2026, 12, 6), c, hoje) == "Ontem · 1 vaga"
+    assert rotulo_dia(date(2026, 12, 5), c, hoje) == "sáb, 05/12 · 23 vagas"
+    assert rotulo_dia(date(2025, 12, 31), c, hoje) == "qua, 31/12/2025 · 2 vagas"
+    assert rotulo_dia(date(2026, 12, 1), c, hoje) == "ter, 01/12 · 0 vagas"          # dia escolhido no calendário sem vagas
+
+
+def test_vizinhos_pulam_dias_sem_vagas():
+    dias = [date(2026, 12, 7), date(2026, 12, 3), date(2026, 11, 30)]
+    assert vizinhos(dias, date(2026, 12, 3)) == (date(2026, 11, 30), date(2026, 12, 7))
+    assert vizinhos(dias, date(2026, 12, 7)) == (date(2026, 12, 3), None)               # no mais recente não há "próximo"
+    assert vizinhos(dias, date(2026, 11, 30)) == (None, date(2026, 12, 3))              # no mais antigo não há "anterior"
+    assert vizinhos(dias, date(2026, 12, 5)) == (date(2026, 12, 3), date(2026, 12, 7))  # dia sem vagas (calendário)
+
+
+@pytest.mark.parametrize("trilha", ["dados", "laravel"])
+def test_lista_tem_todos_os_dias_e_as_setas_navegam(monkeypatch, trilha):
+    monkeypatch.setattr(cd, "carregar_vagas", muitos_dias)
+    monkeypatch.setattr(pagina_laravel, "carregar_vagas", muitos_dias)
+    k = "dv_dia" if trilha == "dados" else "f_dia"
+    at = dados() if trilha == "dados" else laravel()
+    assert not at.exception, [e.value for e in at.exception]
+    assert len(pilulas(at)) == 40 and seletor(at).value == DIA_25                   # todos os 40 dias, do mais recente ao mais antigo
+    anterior = next(b for b in at.button if b.key == f"{k}_anterior")
+    proximo = next(b for b in at.button if b.key == f"{k}_proximo")
+    assert proximo.disabled and not anterior.disabled                               # 25/11 é o mais recente
+    anterior.click().run()
+    assert seletor(at).value == DIA_24 and titulos(at) == ["Vaga 01"]
+    next(b for b in at.button if b.key == f"{k}_proximo").click().run()
+    assert seletor(at).value == DIA_25 and titulos(at) == ["Vaga 00"]
+    seletor(at).set_value(date(2026, 10, 17)).run()                                 # o mais antigo, escolhido na lista
+    assert titulos(at) == ["Vaga 39"] and next(b for b in at.button if b.key == f"{k}_anterior").disabled
+
+
+@pytest.mark.parametrize("trilha", ["dados", "laravel"])
+def test_nao_existe_mais_a_fileira_de_botoes_de_dias(trilha):
+    at = dados() if trilha == "dados" else laravel()
+    assert not [b for b in at.get("button_group") if b.proto.label == "Encontradas no dia"]
