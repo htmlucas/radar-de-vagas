@@ -41,6 +41,7 @@ PAUSA_ENTRE_EMAILS = 0.15  # segundos
 
 # --------------------------------------------------------------------------- autorização
 def _credenciais(interativo: bool = False):
+    from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 
@@ -48,7 +49,15 @@ def _credenciais(interativo: bool = False):
     if creds and creds.valid:
         return creds
     if creds and creds.expired and creds.refresh_token:
-        creds.refresh(Request())
+        try:
+            creds.refresh(Request())
+        except RefreshError:      # token vencido ou revogado (comum em app OAuth em modo "Testing": dura 7 dias)
+            if not interativo:
+                raise FonteIgnorada("Gmail precisa de nova autorização (token vencido ou revogado). "
+                                    "Rode: python -m vagas.coleta.gmail --autorizar") from None
+            creds = None
+    if creds and creds.valid:
+        pass
     elif interativo:
         if not ARQ_CLIENTE.exists():
             raise SystemExit(
