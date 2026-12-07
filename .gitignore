@@ -6,7 +6,7 @@ __pycache__/
 
 # Segredos e dados pessoais
 .env
-dados/
+/dados/
 curriculo/base/
 
 # Configuração local do Claude Code
@@ -15,5 +15,3 @@ curriculo/base/
 # Credenciais do Google (OAuth) e token do Gmail
 credenciais/
 
-# Fixtures anonimizadas de teste (a regra dados/ acima não deve escondê-las)
-!tests/fixtures/dados/
